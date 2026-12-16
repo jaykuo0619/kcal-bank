@@ -28,17 +28,37 @@ let cur = TODAY;
 function latestBody(upTo) {
   return [...DATA.body].filter((b) => b.date <= upTo && b.kg != null).sort((a, b) => (a.date < b.date ? 1 : -1))[0] || null;
 }
+// 從 d 的前一天帶進來的積欠（前一天沒有飲食紀錄就視為沒有積欠，鏈條中斷）。
+let carryMemo = new Map(), carryFor = null;
+function carryInto(d) {
+  if (carryFor !== DATA) { carryFor = DATA; carryMemo = new Map(); }
+  if (carryMemo.has(d)) return carryMemo.get(d);
+  const P = DATA.profile, y = addDays(d, -1);
+  const food = DATA.food.filter((x) => x.date === y);
+  let v = 0;
+  if (P.tdee && food.length) {
+    const manual = sum((DATA.adjust || []).filter((x) => x.date === y), "kcal");
+    const budget = P.tdee - (P.target_deficit || 0) - manual - carryInto(y) + sum(DATA.exercise.filter((x) => x.date === y), "kcal");
+    v = Math.max(0, Math.round(sum(food, "kcal") - budget));
+  }
+  carryMemo.set(d, v);
+  return v;
+}
 function dayInfo(d) {
   const P = DATA.profile;
   const food = DATA.food.filter((x) => x.date === d);
   const ex = DATA.exercise.filter((x) => x.date === d);
   const intake = sum(food, "kcal"), burn = sum(ex, "kcal");
-  const adj = (DATA.adjust || []).filter((x) => x.date === d), adjK = sum(adj, "kcal"); // 補扣前幾天的透支
+  // 積欠：前一天收帳後超過額度的透支，全部從今天的額度扣掉，每天滾動。
+  const owed = carryInto(d);
+  const adj = (DATA.adjust || []).filter((x) => x.date === d).concat(owed ? [{ kcal: owed, note: `${md(addDays(d, -1))} 積欠 ${fmt(owed)}` }] : []);
+  const adjK = sum(adj, "kcal");
   const base = P.tdee ? P.tdee - (P.target_deficit || 0) - adjK : null; // 不含運動的基本額度
   const budget = P.tdee ? base + burn : null;
-  const saved = P.tdee ? P.tdee + burn - intake : null; // 存款（熱量赤字）
+  const saved = P.tdee ? P.tdee + burn - intake : null; // 當日存款（當天熱量赤字，不含積欠）
+  const net = saved == null ? null : saved - adjK; // 含積欠的赤字
   const waterList = (DATA.water || []).filter((x) => x.date === d);
-  return { d, food, ex, adj, adjK, intake, burn, base, budget, saved, waterList, water: sum(waterList, "ml"), p: sum(food, "p"), f: sum(food, "f"), c: sum(food, "c") };
+  return { d, food, ex, adj, adjK, intake, burn, base, budget, saved, net, waterList, water: sum(waterList, "ml"), p: sum(food, "p"), f: sum(food, "f"), c: sum(food, "c") };
 }
 function targets(i) {
   const P = DATA.profile;
@@ -82,12 +102,15 @@ function render() {
     <div class="bc-bot"><div>戶名<b>JAY</b></div><div>每日額度<b>${i.budget ? fmt(i.budget) : "未設定"}</b></div><div>帳務日<b>${md(cur)}</b></div></div>`;
 
   // 今日收支
-  $("acctNote").textContent = P.tdee ? `額度 = 總消耗 ${fmt(P.tdee)} − 目標存款 ${fmt(P.target_deficit)}${i.adjK ? ` − 補扣 ${fmt(i.adjK)}` : ""}${i.burn ? ` ＋ 運動 ${fmt(i.burn)}` : ""}` : "";
+  $("acctNote").textContent = P.tdee ? `額度 = 總消耗 ${fmt(P.tdee)} − 目標存款 ${fmt(P.target_deficit)}${i.adjK ? ` − 積欠 ${fmt(i.adjK)}` : ""}${i.burn ? ` ＋ 運動 ${fmt(i.burn)}` : ""}` : "";
+  const nextOwe = i.budget != null && i.food.length ? Math.max(0, Math.round(i.intake - i.budget)) : 0;
   const rows = [
     ["", "已消費", fmt(i.intake), `${i.food.length} 筆`],
     ["in", "運動入帳", i.burn ? "+" + fmt(i.burn) : "0", `${i.ex.length} 筆`],
     [overdrawn ? "bad" : "", overdrawn ? "透支" : "可用餘額", left == null ? "—" : fmt(Math.abs(left)), i.budget ? `額度 ${fmt(i.budget)}` : "未設定額度"],
-    [i.saved != null && i.saved < 0 ? "bad" : "in", isToday ? "目前存款" : "當日存款", i.saved == null ? "—" : signed(i.saved), i.saved == null ? "" : met(i) ? (isToday ? `目標 ${fmt(P.target_deficit + i.adjK)}，守住就達標` : `達標（目標 ${fmt(P.target_deficit + i.adjK)}）`) : `未達目標 ${fmt(P.target_deficit + i.adjK)}`],
+    [i.saved != null && i.saved < 0 ? "bad" : "in", isToday ? "當日赤字（目前）" : "當日赤字", i.saved == null ? "—" : signed(i.saved), i.saved == null ? "" : met(i) ? (isToday ? `目標 ${fmt(P.target_deficit + i.adjK)}，守住就達標` : `達標（目標 ${fmt(P.target_deficit + i.adjK)}）`) : `未達目標 ${fmt(P.target_deficit + i.adjK)}`],
+    [i.net != null && i.net < (P.target_deficit || 0) ? "bad" : "in", "含積欠的赤字", i.net == null ? "—" : signed(i.net), i.net == null ? "" : i.adjK ? `當日 ${signed(i.saved)} − 積欠 ${fmt(i.adjK)}` : "沒有積欠"],
+    [nextOwe ? "bad" : "in", isToday ? "明天要還" : "轉入隔天", i.budget == null ? "—" : fmt(nextOwe), nextOwe ? "超過額度的部分，從隔天額度扣" : "沒有透支"],
   ];
   $("acctRows").innerHTML = rows.map(([c, k, v, s]) => `<div class="${c}"><dt>${k}</dt><dd>${v}<small>${s}</small></dd></div>`).join("");
   $("tdeeHint").hidden = !!P.tdee;
@@ -119,7 +142,7 @@ function renderLedger(i) {
       <td class="r"><span class="amt ${amt > 0 ? "in" : ""}">${signed(amt)}</span></td><td class="r"><span class="bal ${bal != null && bal < 0 ? "neg" : ""}">${bal == null ? "—" : fmt(bal)}</span></td></tr>`;
   };
   let html = "";
-  if (i.base != null) html += `<tr><td><span class="tag in">入帳</span></td><td><div class="it">今日基本額度</div><div class="meta">每日總消耗 ${fmt(DATA.profile.tdee)} − 目標存款 ${fmt(DATA.profile.target_deficit)}${i.adjK ? ` − 補扣前幾天透支 ${fmt(i.adjK)}（${i.adj.map((x) => esc(x.note || "")).join("、")}）` : ""}</div></td>
+  if (i.base != null) html += `<tr><td><span class="tag in">入帳</span></td><td><div class="it">今日基本額度</div><div class="meta">每日總消耗 ${fmt(DATA.profile.tdee)} − 目標存款 ${fmt(DATA.profile.target_deficit)}${i.adjK ? ` − 前一天積欠 ${fmt(i.adjK)}（${i.adj.map((x) => esc(x.note || "")).join("、")}）` : ""}</div></td>
     <td class="r"><span class="amt in">+${fmt(i.base)}</span></td><td class="r"><span class="bal">${fmt(i.base)}</span></td></tr>`;
   const ordered = [...MEAL_ORDER.flatMap((m) => i.food.filter((x) => x.meal === m)), ...i.food.filter((x) => !MEAL_ORDER.includes(x.meal))];
   // 運動排在最前面入帳，再依餐別列出消費
