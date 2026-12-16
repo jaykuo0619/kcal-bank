@@ -37,7 +37,7 @@ function dayInfo(d) {
   const base = P.tdee ? P.tdee - (P.target_deficit || 0) - adjK : null; // 不含運動的基本額度
   const budget = P.tdee ? base + burn : null;
   const saved = P.tdee ? P.tdee + burn - intake : null; // 存款（熱量赤字）
-  const waterList = DATA.water.filter((x) => x.date === d);
+  const waterList = (DATA.water || []).filter((x) => x.date === d);
   return { d, food, ex, adj, adjK, intake, burn, base, budget, saved, waterList, water: sum(waterList, "ml"), p: sum(food, "p"), f: sum(food, "f"), c: sum(food, "c") };
 }
 function targets(i) {
@@ -105,7 +105,6 @@ function render() {
   renderLedger(i);
   renderAdvice(i, T, isToday, left);
   renderMacro(i, T);
-  renderWater(i, T);
   renderSavings(i, isToday);
   renderTrend();
   renderWeight();
@@ -139,7 +138,7 @@ function renderLedger(i) {
 
 function renderAdvice(i, T, isToday, left) {
   const out = [];
-  const pLeft = Math.round(T.protein - i.p), wLeft = T.water - i.water;
+  const pLeft = Math.round(T.protein - i.p);
   if (!i.food.length) out.push(["note", isToday ? "今天還沒有消費紀錄。第一餐先顧蛋白質（蛋、豆漿、雞胸、優格），比較不容易餓。" : "這天沒有飲食紀錄。"]);
   else {
     if (left != null) {
@@ -154,8 +153,6 @@ function renderAdvice(i, T, isToday, left) {
     if (i.f > T.fatMax) out.push(["warn", `脂肪 ${fmt(i.f)} g，已超過建議上限 ${T.fatMax} g（額度的 30%）。${isToday ? "接下來避開油炸、肥肉和濃醬。" : ""}`]);
     if (!isToday && i.intake < 1200) out.push(["warn", "這天吃不到 1,200 kcal。存太兇容易掉肌肉、隔天暴食，穩定每天存 500 比較走得遠。"]);
   }
-  if (isToday && wLeft > 0) out.push(["note", `水還差 ${fmt(wLeft)} ml，大約 ${Math.ceil(wLeft / 500)} 杯 500 ml。`]);
-  else if (i.water >= T.water) out.push(["ok", `飲水 ${fmt(i.water)} ml 已達標。`]);
   if (!DATA.profile.tdee) out.push(["note", "設定每日總消耗（TDEE）後，才算得出額度和存款。"]);
   const ic = { ok: "✓", note: "i", warn: "!" };
   $("adviceList").innerHTML = out.slice(0, 5).map(([c, t]) => `<li class="${c}"><i aria-hidden="true">${ic[c]}</i><span>${t}</span></li>`).join("");
@@ -175,13 +172,6 @@ function renderMacro(i, T) {
     <div class="mrows">${rows.map(([n, q, g, t, [sc, st]], j) => `<div class="mrow"><i style="background:${cols[j]}"></i>
       <span class="n">${n} <small>${Math.round((kc[j] / tot) * 100)}%</small></span><span class="v"><b>${fmt1(g)}</b> <small>／ ${q} ${t} g</small></span>
       <div class="track"><span style="width:${Math.min(g / (t || 1), 1) * 100}%;background:${cols[j]}"></span></div><span class="st ${sc}">${st}</span></div>`).join("")}</div>`;
-}
-
-function renderWater(i, T) {
-  $("waterSum").textContent = `目標 ${fmt(T.water)} ml`;
-  $("waterBody").innerHTML = `<p class="wbig">${fmt(i.water)} <small>ml · ${Math.round((i.water / T.water) * 100)}%</small></p>
-    <div class="wtrack"><span style="width:${Math.min(i.water / T.water, 1) * 100}%"></span></div>
-    ${i.waterList.length ? `<ul class="wlist">${i.waterList.map((x) => `<li><span>${esc(x.note || "喝水")}</span><b>${fmt(x.ml)} ml</b></li>`).join("")}</ul>` : ""}`;
 }
 
 function renderSavings(i, isToday) {
