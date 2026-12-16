@@ -114,22 +114,23 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
 
 /* ---------- 帳戶總覽 ---------- */
 .over{display:grid;grid-template-columns:minmax(300px,380px) minmax(0,1fr);gap:20px;align-items:stretch}
-.bankcard{position:relative;border-radius:26px;padding:22px 24px;min-height:236px;color:#fff;overflow:hidden;display:flex;flex-direction:column;
+.cardwrap{container-type:inline-size;align-self:start;width:100%;max-width:440px}
+.bankcard{position:relative;border-radius:6.5cqi;padding:6cqi 6.5cqi;width:100%;aspect-ratio:85.6/54;container-type:inline-size;color:#fff;overflow:hidden;display:flex;flex-direction:column;
   background:linear-gradient(140deg,#17a673 0%,#0b6e4d 48%,#06402e 100%);
   box-shadow:0 18px 40px rgba(6,64,46,.35),inset 0 1px 0 rgba(255,255,255,.35)}
 .bankcard.over{background:linear-gradient(140deg,#d8503f 0%,#a3261a 50%,#5e130c 100%);box-shadow:0 18px 40px rgba(120,25,15,.35),inset 0 1px 0 rgba(255,255,255,.35)}
 .bankcard::before{content:"";position:absolute;width:320px;height:320px;border-radius:50%;right:-120px;top:-150px;background:rgba(255,255,255,.14)}
 .bankcard::after{content:"";position:absolute;width:260px;height:260px;border-radius:50%;right:-60px;bottom:-170px;background:rgba(255,255,255,.09)}
 .bankcard>*{position:relative;z-index:1}
-.bc-top{display:flex;justify-content:space-between;align-items:center;font-size:12px;letter-spacing:.14em;opacity:.9}
-.chip{width:40px;height:30px;border-radius:7px;background:linear-gradient(135deg,#f3dc9a,#c9982b);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);position:relative}
-.chip::before{content:"";position:absolute;inset:8px 0;border-block:1px solid rgba(0,0,0,.2)}
-.chip::after{content:"";position:absolute;inset:0 13px;border-inline:1px solid rgba(0,0,0,.2)}
-.bc-lbl{margin:auto 0 0;font-size:14px;opacity:.85}
-.bc-num{margin:0;font-size:clamp(46px,5vw,60px);font-weight:700;letter-spacing:-.035em;line-height:1.05;font-variant-numeric:tabular-nums}
-.bc-num small{font-size:17px;font-weight:600;letter-spacing:0;opacity:.85}
-.bc-bot{display:flex;justify-content:space-between;gap:12px;margin-top:14px;font-size:12px;opacity:.9}
-.bc-bot b{display:block;font-size:14px;font-weight:600}
+.bc-top{display:flex;justify-content:space-between;align-items:center;font-size:max(10px,3.2cqi);letter-spacing:.14em;opacity:.9}
+.chip{width:10.5cqi;height:7.9cqi;border-radius:1.8cqi;background:linear-gradient(135deg,#f3dc9a,#c9982b);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);position:relative}
+.chip::before{content:"";position:absolute;inset:2.1cqi 0;border-block:1px solid rgba(0,0,0,.2)}
+.chip::after{content:"";position:absolute;inset:0 3.4cqi;border-inline:1px solid rgba(0,0,0,.2)}
+.bc-lbl{margin:auto 0 0;font-size:max(11px,3.7cqi);opacity:.85}
+.bc-num{margin:0;font-size:14cqi;font-weight:700;letter-spacing:-.035em;line-height:1.05;font-variant-numeric:tabular-nums}
+.bc-num small{font-size:4.4cqi;font-weight:600;letter-spacing:0;opacity:.85}
+.bc-bot{display:flex;justify-content:space-between;gap:3cqi;margin-top:3cqi;font-size:max(10px,3.1cqi);opacity:.9}
+.bc-bot b{display:block;font-size:max(11px,3.7cqi);font-weight:600}
 
 .kv{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:10px}
 .kv div{background:var(--glass-2);border:1px solid var(--edge-2);box-shadow:inset 0 1px 0 var(--edge);border-radius:16px;padding:10px 14px}
@@ -247,7 +248,7 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
 /* ---------- 響應式 ---------- */
 @media (max-width:1320px){
   .over{grid-template-columns:minmax(0,1fr)}
-  .bankcard{min-height:210px}
+  .cardwrap{margin-inline:auto}
 }
 @media (max-width:1120px){
   .content{grid-template-columns:minmax(0,1fr)}
