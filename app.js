@@ -186,6 +186,7 @@ function render() {
   const G = renderLevel(i, isToday);
   $("bankcard").className = `bankcard t-${G.tier[2]}${overdrawn ? " od" : ""}`;
   $("bankcard").innerHTML = `
+    <span class="glare" aria-hidden="true"></span>
     <div class="bc-top"><span>KCAL BANK</span><span class="bc-tier">${G.tier[1]} · Lv ${G.lv}</span></div>
     <span class="chip" aria-hidden="true"></span>
     <p class="bc-lbl">${left == null ? "今日已消費" : overdrawn ? "已透支" : isToday ? "今日可用餘額" : "當日結餘"}</p>
@@ -412,7 +413,44 @@ $("week").addEventListener("click", (e) => { const b = e.target.closest(".day");
 addEventListener("resize", hideTip);
 
 // ---------- 啟動 ----------
+// ---------- 卡片 3D 傾斜 ----------
+// 滑鼠移動／手指拖曳會讓卡片朝該方向傾斜並帶反光；手機有陀螺儀時跟著手機角度動。
+// iOS 的陀螺儀要使用者點一下才能要求權限，沒給權限就只用觸控。
+function initCardTilt() {
+  const card = $("bankcard"), MAX = 14;
+  if (!card || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let touching = false, base = null;
+  const set = (nx, ny) => { // nx, ny：-1 到 1
+    nx = Math.max(-1, Math.min(1, nx)); ny = Math.max(-1, Math.min(1, ny));
+    card.style.setProperty("--ry", (nx * MAX).toFixed(2) + "deg");
+    card.style.setProperty("--rx", (-ny * MAX).toFixed(2) + "deg");
+    card.style.setProperty("--gx", ((nx + 1) * 50).toFixed(1) + "%");
+    card.style.setProperty("--gy", ((ny + 1) * 50).toFixed(1) + "%");
+    card.style.setProperty("--ga", (0.25 + 0.55 * Math.min(1, Math.hypot(nx, ny))).toFixed(2));
+  };
+  const fromPointer = (e) => { const r = card.getBoundingClientRect(); set(((e.clientX - r.left) / r.width) * 2 - 1, ((e.clientY - r.top) / r.height) * 2 - 1); };
+  const rest = () => { touching = false; card.classList.remove("live"); if (!base) set(0, 0); card.style.setProperty("--ga", "0"); };
+  card.addEventListener("pointerenter", (e) => { touching = true; card.classList.add("live"); fromPointer(e); });
+  card.addEventListener("pointerdown", (e) => { touching = true; card.classList.add("live"); fromPointer(e); });
+  card.addEventListener("pointermove", (e) => { if (touching) fromPointer(e); });
+  for (const ev of ["pointerleave", "pointerup", "pointercancel"]) card.addEventListener(ev, rest);
+
+  const onTilt = (e) => {
+    if (touching || e.beta == null || e.gamma == null) return;
+    if (!base) base = { b: e.beta, g: e.gamma };
+    base.b += (e.beta - base.b) * 0.02; base.g += (e.gamma - base.g) * 0.02; // 慢慢回正，換姿勢也不會卡在歪的
+    card.classList.add("gyro");
+    set((e.gamma - base.g) / 22, (e.beta - base.b) / 22);
+  };
+  const D = window.DeviceOrientationEvent;
+  if (!D) return;
+  if (typeof D.requestPermission === "function") {
+    card.addEventListener("click", () => { if (!base) D.requestPermission().then((r) => { if (r === "granted") addEventListener("deviceorientation", onTilt); }).catch(() => {}); });
+  } else addEventListener("deviceorientation", onTilt);
+}
+
 async function boot() {
+  initCardTilt();
   if (PREVIEW) {
     DATA = PREVIEW;
     document.querySelector(".logout").hidden = true;

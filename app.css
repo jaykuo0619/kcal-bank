@@ -314,3 +314,14 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
 .lvup{margin:0 0 12px;padding:10px 14px;border-radius:14px;background:linear-gradient(90deg,#e6c067,#c9982b);color:#3a2a05;font-weight:700;font-size:14px}
 .quests .hold i{border-color:#c9982b;border-style:dashed}
 .bc-lbl{margin-top:2cqi}
+
+/* ---------- 卡片 3D ---------- */
+.cardwrap{perspective:900px}
+.bankcard{--rx:0deg;--ry:0deg;--gx:50%;--gy:0%;--ga:0;transform:rotateX(var(--rx)) rotateY(var(--ry));transform-style:preserve-3d;transition:transform .5s cubic-bezier(.2,.8,.2,1);will-change:transform;touch-action:pan-y;cursor:grab;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.bankcard.live{transition:transform .08s linear}
+.bankcard.gyro{transition:transform .15s linear}
+.bankcard>.glare{position:absolute;inset:0;z-index:2;pointer-events:none;opacity:var(--ga);transition:opacity .4s;mix-blend-mode:screen;
+  background:radial-gradient(circle at var(--gx) var(--gy),rgba(255,255,255,.75) 0%,rgba(255,255,255,.22) 28%,rgba(255,255,255,0) 58%),
+  linear-gradient(115deg,transparent 30%,rgba(255,255,255,.16) 46%,rgba(140,220,255,.14) 52%,rgba(255,200,240,.12) 58%,transparent 70%);background-size:100% 100%,220% 220%;background-position:0 0,var(--gx) var(--gy)}
+.bankcard.gyro>.glare{opacity:calc(.25 + var(--ga))}
+@media(prefers-reduced-motion:reduce){.bankcard{transform:none}}
