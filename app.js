@@ -80,6 +80,86 @@ function targets(i) {
 }
 const met = (x) => x.saved != null && x.saved >= (DATA.profile.target_deficit || 0) + (x.adjK || 0);
 
+// ---------- 會員等級、經驗值、成就 ----------
+// 每個已結算日的經驗值：存款每 10 kcal 得 1（單日最多算 800 kcal，不鼓勵過度節食）、
+// 蛋白質達標 +20、有運動 +20、沒透支 +20、把前一天積欠還清 +30。
+const TIERS = [[1, "綠卡", "green"], [3, "金卡", "gold"], [6, "白金卡", "plat"], [10, "黑卡", "black"]];
+const lvStart = (n) => (150 * n * (n - 1)) / 2; // 升到 Lv n 需要的累計經驗值
+function dayXp(x) {
+  const goalP = DATA.profile.protein_goal_g || 140;
+  const noOver = x.budget != null && x.intake <= x.budget;
+  const parts = [];
+  if (x.saved > 0) parts.push(["存款", Math.round(Math.min(x.saved, 800) / 10)]);
+  if (x.p >= goalP) parts.push(["蛋白質達標", 20]);
+  if (x.ex.length) parts.push(["運動", 20]);
+  if (noOver) parts.push(["沒有透支", 20]);
+  if (noOver && x.adjK > 0) parts.push(["還清積欠", 30]);
+  return { parts, xp: sum(parts.map(([, v]) => ({ v })), "v"), noOver };
+}
+function closedDays() {
+  const dates = [...new Set(DATA.food.map((x) => x.date))].filter((d) => d < TODAY).sort();
+  return dates.map(dayInfo).filter((x) => x.saved != null);
+}
+function progress() {
+  const days = closedDays(), goalP = DATA.profile.protein_goal_g || 140;
+  const xs = days.map((x) => ({ x, ...dayXp(x) }));
+  const xp = sum(xs, "xp");
+  let lv = 1; while (lvStart(lv + 1) <= xp) lv++;
+  const tierIdx = TIERS.reduce((a, t, k) => (lv >= t[0] ? k : a), 0);
+  let streak = 0, best = 0; for (const { x } of xs) { streak = x.saved > 0 ? streak + 1 : 0; best = Math.max(best, streak); }
+  const saved = sum(days, "saved"), burn = sum(days, "burn");
+  const n = (f) => xs.filter(f).length;
+  const ach = [
+    ["開戶首存", "第一天有存款", n((a) => a.x.saved > 0), 1],
+    ["三連存", "連續 3 天有赤字", best, 3],
+    ["七連存", "連續 7 天有赤字", best, 7],
+    ["無債一身輕", "把積欠在隔天還清", n((a) => a.noOver && a.x.adjK > 0), 1],
+    ["量入為出", "累計 5 天沒有透支", n((a) => a.noOver), 5],
+    ["蛋白質達人", `累計 5 天蛋白質 ≥ ${goalP} g`, n((a) => a.x.p >= goalP), 5],
+    ["運動咖", "累計 7 天有運動", n((a) => a.x.ex.length > 0), 7],
+    ["燃燒 3,000", "運動累計消耗 3,000 kcal", burn, 3000],
+    ["半公斤", "累計存款 3,850 kcal", Math.max(saved, 0), 3850],
+    ["一公斤", "累計存款 7,700 kcal", Math.max(saved, 0), 7700],
+  ];
+  // 信用評等：有沒有還清積欠（40）＋近 7 日有赤字的比例（30）＋近 7 日赤字達目標八成的比例（30）
+  const last7 = xs.slice(-7), tgt = DATA.profile.target_deficit || 0;
+  const debt = carryInto(TODAY);
+  const defRate = last7.length ? last7.filter((a) => a.x.saved > 0).length / last7.length : 0;
+  const hitRate = last7.length ? last7.filter((a) => a.x.saved >= tgt * 0.8).length / last7.length : 0;
+  const score = last7.length ? Math.round(Math.max(0, 40 - debt / 10) + defRate * 30 + hitRate * 30) : null;
+  const grade = score == null ? null : score >= 85 ? "AAA" : score >= 70 ? "AA" : score >= 55 ? "A" : "B";
+  return { days, xs, xp, lv, tier: TIERS[tierIdx], nextTier: TIERS[tierIdx + 1] || null, ach, best, debt, defRate, hitRate, score, grade, last7n: last7.length };
+}
+function renderLevel(i, isToday) {
+  const g = progress(), a = lvStart(g.lv), b = lvStart(g.lv + 1), pct = ((g.xp - a) / (b - a)) * 100;
+  $("tierTag").textContent = g.tier[1];
+  let up = "";
+  try {
+    const seen = +localStorage.getItem("kcalbank.lv") || 0;
+    if (seen && g.lv > seen) up = `<p class="lvup">升級了！Lv ${seen} → Lv ${g.lv}${TIERS.some((t) => t[0] > seen && t[0] <= g.lv) ? `，解鎖${g.tier[1]}` : ""}</p>`;
+    localStorage.setItem("kcalbank.lv", String(g.lv));
+  } catch {}
+  const t = dayXp(i), goalP = DATA.profile.protein_goal_g || 140, tgt = DATA.profile.target_deficit || 0;
+  const quests = [
+    ["守住額度不透支", t.noOver && i.food.length > 0 && (isToday ? "hold" : true), 20, i.budget != null ? (i.intake <= i.budget ? `還剩 ${fmt(i.budget - i.intake)} kcal` : `透支 ${fmt(i.intake - i.budget)} kcal`) : ""],
+    [`蛋白質 ${goalP} g`, i.p >= goalP, 20, `${fmt(i.p)} / ${goalP} g`],
+    ["動一動", i.ex.length > 0, 20, i.ex.length ? `+${fmt(i.burn)} kcal` : "還沒有運動紀錄"],
+    ...(i.adjK > 0 ? [["還清昨天積欠", t.noOver && i.food.length > 0 && (isToday ? "hold" : true), 30, `積欠 ${fmt(i.adjK)} kcal`]] : []),
+    [`存到 ${fmt(tgt)} kcal`, i.saved != null && i.food.length > 0 && i.saved >= tgt && (isToday ? "hold" : true), Math.round(Math.min(Math.max(i.saved || 0, 0), 800) / 10), i.saved != null ? `目前 ${signed(i.saved)}` : ""],
+  ];
+  const done = g.ach.filter(([, , c, goal]) => c >= goal).length;
+  $("levelBody").innerHTML = `${up}
+    <div class="lv-head"><b class="lv-badge t-${g.tier[2]}">Lv ${g.lv}</b><div><p class="lv-xp">${fmt(g.xp)} <small>經驗值</small></p><p class="lv-next">再 ${fmt(b - g.xp)} 升 Lv ${g.lv + 1}${g.nextTier ? `，Lv ${g.nextTier[0]} 升級${g.nextTier[1]}` : "，已是最高卡別"}</p></div></div>
+    <div class="wtrack lv-track"><span style="width:${Math.max(pct, 2)}%"></span></div>
+    <div class="tiers">${TIERS.map((x) => `<span class="${g.lv >= x[0] ? "on" : ""}${x === g.tier ? " cur" : ""}"><i class="t-${x[2]}"></i>${x[1]}<small>Lv ${x[0]}</small></span>`).join("")}</div>
+    <h3 class="sub">${isToday ? "今日任務" : `${md(i.d)} 任務`}</h3>
+    <ul class="quests">${quests.map(([n, ok, xp, note]) => `<li class="${ok === "hold" ? "hold" : ok ? "ok" : ""}"><i aria-hidden="true">${ok === true ? "✓" : ""}</i><span>${n}<small>${ok === "hold" ? "守住中 · " : ""}${note}</small></span><b>+${xp}</b></li>`).join("")}</ul>
+    <p class="fine">${isToday ? "午夜結算後入帳；存款每 10 kcal 得 1 經驗值，單日最多算 800 kcal。" : `這天共得 ${fmt(t.xp)} 經驗值。`}</p>
+    <h3 class="sub">成就 <small>${done} / ${g.ach.length}</small></h3>
+    <div class="ach">${g.ach.map(([n, d, c, goal]) => { const ok = c >= goal; return `<div class="${ok ? "ok" : ""}" title="${esc(d)}"><b>${ok ? "★ " : ""}${n}</b><small>${esc(d)}</small><div class="wtrack"><span style="width:${Math.min(c / goal, 1) * 100}%"></span></div><em>${ok ? "已達成" : `${fmt(c)} / ${fmt(goal)}`}</em></div>`; }).join("")}</div>`;
+  return g;
+}
+
 // ---------- 渲染 ----------
 function render() {
   const i = dayInfo(cur), P = DATA.profile, T = targets(i), isToday = cur === TODAY;
@@ -103,9 +183,11 @@ function render() {
   // 金融卡
   const left = i.budget != null ? i.budget - i.intake : null;
   const overdrawn = left != null && left < 0;
-  $("bankcard").className = "bankcard" + (overdrawn ? " over" : "");
+  const G = renderLevel(i, isToday);
+  $("bankcard").className = `bankcard t-${G.tier[2]}${overdrawn ? " od" : ""}`;
   $("bankcard").innerHTML = `
-    <div class="bc-top"><span>KCAL BANK · 熱量銀行</span><span class="chip" aria-hidden="true"></span></div>
+    <div class="bc-top"><span>KCAL BANK</span><span class="bc-tier">${G.tier[1]} · Lv ${G.lv}</span></div>
+    <span class="chip" aria-hidden="true"></span>
     <p class="bc-lbl">${left == null ? "今日已消費" : overdrawn ? "已透支" : isToday ? "今日可用餘額" : "當日結餘"}</p>
     <p class="bc-num">${fmt(left == null ? i.intake : Math.abs(left))}<small> kcal</small></p>
     <div class="bc-bot"><div>戶名<b>JAY</b></div><div>每日額度<b>${i.budget ? fmt(i.budget) : "未設定"}</b></div><div>帳務日<b>${md(cur)}</b></div></div>`;
@@ -211,8 +293,9 @@ function renderSavings(i, isToday) {
   const closed = dates.map(dayInfo).filter((x) => x.saved != null);
   const total = sum(closed, "saved");
   const hits = closed.filter(met).length;
-  const last7 = closed.slice(-7), r7 = last7.length ? last7.filter(met).length / last7.length : null;
-  $("rating").textContent = r7 == null ? "新開戶" : "信用評等 " + (r7 >= 0.85 ? "AAA" : r7 >= 0.7 ? "AA" : r7 >= 0.5 ? "A" : "B");
+  const g = progress();
+  $("rating").textContent = g.grade == null ? "新開戶" : `信用評等 ${g.grade}`;
+  const why = g.grade == null ? "" : `<p class="fine">信用評等 ${g.grade}（${g.score} 分）：${g.debt ? `還有積欠 ${fmt(g.debt)} kcal` : "沒有積欠"}，近 ${g.last7n} 日有 ${Math.round(g.defRate * g.last7n)} 天赤字、${Math.round(g.hitRate * g.last7n)} 天達目標八成。還清積欠評等就會回升。</p>`;
   const inKg = Math.max(total, 0) % KCAL_PER_KG, toNext = KCAL_PER_KG - inKg;
   const pending = isToday && i.saved != null && i.food.length ? `今日進行中 ${signed(i.saved)}，午夜結算後入帳。` : "";
   $("sideSave").innerHTML = `<small>存款餘額</small><b>${fmt(total)} <span>kcal</span></b><small>${isToday && i.saved != null && i.food.length ? `今日進行中 ${signed(i.saved)}` : `約 ${(total / KCAL_PER_KG).toFixed(2)} kg 體脂肪`}</small>`;
@@ -220,7 +303,7 @@ function renderSavings(i, isToday) {
     <p class="sv-sub">${closed.length ? `約等於 ${(total / KCAL_PER_KG).toFixed(2)} kg 體脂肪。` : "第一筆存款會在今天結算後入帳。"}${pending}</p>
     <div class="wtrack"><span style="width:${(inKg / KCAL_PER_KG) * 100}%;background:linear-gradient(90deg,var(--em-2),var(--em))"></span></div>
     <p class="fine" style="margin-top:6px">距離下一個 1 kg 體脂肪（${fmt(KCAL_PER_KG)} kcal）還差 ${fmt(toNext)}</p>
-    <div class="sv-grid"><div><b>${closed.length}</b><span>已結算天數</span></div><div><b>${closed.length ? `${hits}/${closed.length}` : "—"}</b><span>達標天數</span></div><div><b>${closed.length ? fmt(total / closed.length) : "—"}</b><span>平均日存</span></div></div>`;
+    <div class="sv-grid"><div><b>${closed.length}</b><span>已結算天數</span></div><div><b>${closed.length ? `${hits}/${closed.length}` : "—"}</b><span>達標天數</span></div><div><b>${closed.length ? fmt(total / closed.length) : "—"}</b><span>平均日存</span></div></div>${why}`;
 }
 
 // ---------- 圖表 ----------
