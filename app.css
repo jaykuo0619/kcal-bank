@@ -324,4 +324,10 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:0}
   background:radial-gradient(circle at var(--gx) var(--gy),rgba(255,255,255,.75) 0%,rgba(255,255,255,.22) 28%,rgba(255,255,255,0) 58%),
   linear-gradient(115deg,transparent 30%,rgba(255,255,255,.16) 46%,rgba(140,220,255,.14) 52%,rgba(255,200,240,.12) 58%,transparent 70%);background-size:100% 100%,220% 220%;background-position:0 0,var(--gx) var(--gy)}
 .bankcard.gyro>.glare{opacity:calc(.25 + var(--ga))}
-@media(prefers-reduced-motion:reduce){.bankcard{transform:none}}
+/* 沒有互動時也會緩緩擺動、反光掃過，一眼就看得出是立體的；手指或滑鼠碰到就改由手控制 */
+@keyframes cardSway{0%,100%{transform:rotateX(4deg) rotateY(-11deg)}50%{transform:rotateX(-3deg) rotateY(11deg)}}
+@keyframes glareSweep{0%,100%{background-position:0 0,0% 0%;opacity:.3}50%{background-position:0 0,100% 100%;opacity:.75}}
+.bankcard:not(.live):not(.gyro){animation:cardSway 7s ease-in-out infinite}
+.bankcard:not(.live):not(.gyro)>.glare{animation:glareSweep 7s ease-in-out infinite;background-image:radial-gradient(circle at 30% 0%,rgba(255,255,255,.5) 0%,rgba(255,255,255,0) 55%),linear-gradient(115deg,transparent 30%,rgba(255,255,255,.22) 46%,rgba(140,220,255,.16) 52%,rgba(255,200,240,.14) 58%,transparent 70%)}
+.cardwrap{padding:6px 0}
+@media(prefers-reduced-motion:reduce){.bankcard:not(.live):not(.gyro),.bankcard:not(.live):not(.gyro)>.glare{animation:none}}

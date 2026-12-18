@@ -83,8 +83,24 @@ const met = (x) => x.saved != null && x.saved >= (DATA.profile.target_deficit ||
 // ---------- 會員等級、經驗值、成就 ----------
 // 每個已結算日的經驗值：存款每 10 kcal 得 1（單日最多算 800 kcal，不鼓勵過度節食）、
 // 蛋白質達標 +20、有運動 +20、沒透支 +20、把前一天積欠還清 +30。
-const TIERS = [[1, "綠卡", "green"], [3, "金卡", "gold"], [6, "白金卡", "plat"], [10, "黑卡", "black"]];
-const lvStart = (n) => (150 * n * (n - 1)) / 2; // 升到 Lv n 需要的累計經驗值
+// 升卡是雙門檻：等級到了，而且最新一次 OMRON 量測也達到身體里程碑，兩者都滿足才換卡。
+// 黑卡＝精實有肌肉：體脂 ≤ 15%、內臟脂肪 ≤ 7，而且骨骼肌量沒有低於起始值（不能靠掉肌肉換來）。
+const TIERS = [
+  [1, "綠卡", "green", null],
+  [8, "金卡", "gold", { fat: 25, visceral: 10 }],
+  [15, "白金卡", "plat", { fat: 20, visceral: 9 }],
+  [22, "黑卡", "black", { fat: 15, visceral: 7, muscle: true }],
+];
+const lvStart = (n) => 50 * n * (n - 1); // 升到 Lv n 需要的累計經驗值（每級多 100，黑卡 Lv 22 約需半年以上）
+// 某張卡的條件清單：[名稱, 目前, 目標, 是否達成]
+function tierReqs(t, lv, xp) {
+  const b = latestBody(TODAY) || {}, floor = DATA.profile.muscle_floor_kg, r = t[3] || {};
+  const out = [[`等級 Lv ${t[0]}`, `Lv ${lv}（還差 ${fmt(Math.max(0, lvStart(t[0]) - xp))} 經驗值）`, lv >= t[0]]];
+  if (r.fat != null) out.push([`體脂 ≤ ${r.fat}%`, b.fat != null ? `目前 ${fmt1(b.fat)}%` : "尚未量測", b.fat != null && b.fat <= r.fat]);
+  if (r.visceral != null) out.push([`內臟脂肪 ≤ ${r.visceral}`, b.visceral != null ? `目前 ${fmt1(b.visceral)}` : "尚未量測", b.visceral != null && b.visceral <= r.visceral]);
+  if (r.muscle && floor) out.push([`骨骼肌 ≥ ${fmt1(floor)} kg`, b.muscle_kg != null ? `目前 ${fmt1(b.muscle_kg)} kg` : "尚未量測", b.muscle_kg != null && b.muscle_kg >= floor]);
+  return out;
+}
 function dayXp(x) {
   const goalP = DATA.profile.protein_goal_g || 140;
   const noOver = x.budget != null && x.intake <= x.budget;
@@ -105,7 +121,8 @@ function progress() {
   const xs = days.map((x) => ({ x, ...dayXp(x) }));
   const xp = sum(xs, "xp");
   let lv = 1; while (lvStart(lv + 1) <= xp) lv++;
-  const tierIdx = TIERS.reduce((a, t, k) => (lv >= t[0] ? k : a), 0);
+  let tierIdx = 0; // 要一張一張升，前一張沒拿到不能跳級
+  while (TIERS[tierIdx + 1] && tierReqs(TIERS[tierIdx + 1], lv, xp).every((q) => q[2])) tierIdx++;
   let streak = 0, best = 0; for (const { x } of xs) { streak = x.saved > 0 ? streak + 1 : 0; best = Math.max(best, streak); }
   const saved = sum(days, "saved"), burn = sum(days, "burn");
   const n = (f) => xs.filter(f).length;
@@ -135,9 +152,11 @@ function renderLevel(i, isToday) {
   $("tierTag").textContent = g.tier[1];
   let up = "";
   try {
-    const seen = +localStorage.getItem("kcalbank.lv") || 0;
-    if (seen && g.lv > seen) up = `<p class="lvup">升級了！Lv ${seen} → Lv ${g.lv}${TIERS.some((t) => t[0] > seen && t[0] <= g.lv) ? `，解鎖${g.tier[1]}` : ""}</p>`;
-    localStorage.setItem("kcalbank.lv", String(g.lv));
+    // v2：等級規則改過，舊版記住的等級不拿來比
+    const seen = +localStorage.getItem("kcalbank.lv2") || 0, seenT = localStorage.getItem("kcalbank.tier2");
+    if (seen && g.lv > seen) up = `<p class="lvup">升級了！Lv ${seen} → Lv ${g.lv}</p>`;
+    if (seenT && seenT !== g.tier[2] && TIERS.findIndex((t) => t[2] === seenT) < TIERS.indexOf(g.tier)) up = `<p class="lvup">恭喜升級${g.tier[1]}！</p>`;
+    localStorage.setItem("kcalbank.lv2", String(g.lv)); localStorage.setItem("kcalbank.tier2", g.tier[2]);
   } catch {}
   const t = dayXp(i), goalP = DATA.profile.protein_goal_g || 140, tgt = DATA.profile.target_deficit || 0;
   const quests = [
@@ -149,9 +168,12 @@ function renderLevel(i, isToday) {
   ];
   const done = g.ach.filter(([, , c, goal]) => c >= goal).length;
   $("levelBody").innerHTML = `${up}
-    <div class="lv-head"><b class="lv-badge t-${g.tier[2]}">Lv ${g.lv}</b><div><p class="lv-xp">${fmt(g.xp)} <small>經驗值</small></p><p class="lv-next">再 ${fmt(b - g.xp)} 升 Lv ${g.lv + 1}${g.nextTier ? `，Lv ${g.nextTier[0]} 升級${g.nextTier[1]}` : "，已是最高卡別"}</p></div></div>
+    <div class="lv-head"><b class="lv-badge t-${g.tier[2]}">Lv ${g.lv}</b><div><p class="lv-xp">${fmt(g.xp)} <small>經驗值</small></p><p class="lv-next">再 ${fmt(b - g.xp)} 升 Lv ${g.lv + 1}</p></div></div>
     <div class="wtrack lv-track"><span style="width:${Math.max(pct, 2)}%"></span></div>
-    <div class="tiers">${TIERS.map((x) => `<span class="${g.lv >= x[0] ? "on" : ""}${x === g.tier ? " cur" : ""}"><i class="t-${x[2]}"></i>${x[1]}<small>Lv ${x[0]}</small></span>`).join("")}</div>
+    <div class="tiers">${TIERS.map((x) => `<span class="${TIERS.indexOf(x) <= TIERS.indexOf(g.tier) ? "on" : ""}${x === g.tier ? " cur" : ""}"><i class="t-${x[2]}"></i>${x[1]}<small>Lv ${x[0]}</small></span>`).join("")}</div>
+    ${g.nextTier ? `<h3 class="sub">下一張：${g.nextTier[1]} <small>等級和身體都達標才升卡</small></h3>
+    <ul class="quests reqs">${tierReqs(g.nextTier, g.lv, g.xp).map(([n, now, ok]) => `<li class="${ok ? "ok" : ""}"><i aria-hidden="true">${ok ? "✓" : ""}</i><span>${n}<small>${now}</small></span><b></b></li>`).join("")}</ul>
+    <p class="fine">身體條件看最新一次 OMRON 量測。${g.nextTier !== TIERS[TIERS.length - 1] ? "黑卡要體脂 ≤ 15%、內臟脂肪 ≤ 7，而且骨骼肌不能掉。" : ""}</p>` : `<p class="fine">已是最高卡別。</p>`}
     <h3 class="sub">${isToday ? "今日任務" : `${md(i.d)} 任務`}</h3>
     <ul class="quests">${quests.map(([n, ok, xp, note]) => `<li class="${ok === "hold" ? "hold" : ok ? "ok" : ""}"><i aria-hidden="true">${ok === true ? "✓" : ""}</i><span>${n}<small>${ok === "hold" ? "守住中 · " : ""}${note}</small></span><b>+${xp}</b></li>`).join("")}</ul>
     <p class="fine">${isToday ? "午夜結算後入帳；存款每 10 kcal 得 1 經驗值，單日最多算 800 kcal。" : `這天共得 ${fmt(t.xp)} 經驗值。`}</p>
@@ -418,7 +440,7 @@ addEventListener("resize", hideTip);
 // iOS 的陀螺儀要使用者點一下才能要求權限，沒給權限就只用觸控。
 function initCardTilt() {
   const card = $("bankcard"), MAX = 14;
-  if (!card || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (!card) return;
   let touching = false, base = null;
   const set = (nx, ny) => { // nx, ny：-1 到 1
     nx = Math.max(-1, Math.min(1, nx)); ny = Math.max(-1, Math.min(1, ny));
