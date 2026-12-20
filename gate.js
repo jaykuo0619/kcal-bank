@@ -15,7 +15,7 @@ async function start() {
     return;
   }
   window.__PREVIEW__ = data;
-  await import("./app.js?v=cf13c6e25f");
+  await import("./app.js?v=a2704e6a91");
   const out = document.querySelector(".logout");
   if (out) {
     out.hidden = false;

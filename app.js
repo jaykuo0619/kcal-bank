@@ -35,12 +35,16 @@ function tdeeFor(d) {
   const b = [...DATA.body].filter((x) => x.date < d && (x.rm ?? x.rm_est) != null).sort((a, c) => (a.date + (a.time || "") < c.date + (c.time || "") ? 1 : -1))[0];
   return b ? Math.round((b.rm ?? b.rm_est) * (P.activity_factor || 1.2)) : P.tdee || null;
 }
-// 從 d 的前一天帶進來的積欠（前一天沒有飲食紀錄就視為沒有積欠，鏈條中斷）。
+// 蓋牌日（data.json 的 skip 陣列）：這天當作不存在，不算赤字、不產生透支、不計入存摺與等級，
+// 積欠直接跳過它接到下一個有記帳的日子。
+const isSkip = (d) => (DATA.skip || []).includes(d);
+const prevLive = (d) => { let y = addDays(d, -1), n = 0; while (isSkip(y) && n++ < 60) y = addDays(y, -1); return y; };
+// 從 d 的前一個記帳日帶進來的積欠（那天沒有飲食紀錄就視為沒有積欠，鏈條中斷）。
 let carryMemo = new Map(), carryFor = null;
 function carryInto(d) {
   if (carryFor !== DATA) { carryFor = DATA; carryMemo = new Map(); }
   if (carryMemo.has(d)) return carryMemo.get(d);
-  const P = DATA.profile, y = addDays(d, -1);
+  const P = DATA.profile, y = prevLive(d);
   const food = DATA.food.filter((x) => x.date === y);
   let v = 0;
   const yT = tdeeFor(y);
@@ -54,20 +58,21 @@ function carryInto(d) {
 }
 function dayInfo(d) {
   const P = DATA.profile;
-  const food = DATA.food.filter((x) => x.date === d);
-  const ex = DATA.exercise.filter((x) => x.date === d);
+  const skip = isSkip(d);
+  const food = skip ? [] : DATA.food.filter((x) => x.date === d);
+  const ex = skip ? [] : DATA.exercise.filter((x) => x.date === d);
   const intake = sum(food, "kcal"), burn = sum(ex, "kcal");
   // 積欠：前一天收帳後超過額度的透支，全部從今天的額度扣掉，每天滾動。
-  const owed = carryInto(d);
-  const adj = (DATA.adjust || []).filter((x) => x.date === d).concat(owed ? [{ kcal: owed, note: `${md(addDays(d, -1))} 積欠 ${fmt(owed)}` }] : []);
+  const owed = skip ? 0 : carryInto(d);
+  const adj = (DATA.adjust || []).filter((x) => x.date === d).concat(owed ? [{ kcal: owed, note: `${md(prevLive(d))} 積欠 ${fmt(owed)}` }] : []);
   const adjK = sum(adj, "kcal");
-  const tdee = tdeeFor(d);
+  const tdee = skip ? null : tdeeFor(d);
   const base = tdee ? tdee - (P.target_deficit || 0) - adjK : null; // 不含運動的基本額度
   const budget = tdee ? base + burn : null;
   const saved = tdee ? tdee + burn - intake : null; // 當日存款（當天熱量赤字，不含積欠）
   const net = saved == null ? null : saved - adjK; // 含積欠的赤字
   const waterList = (DATA.water || []).filter((x) => x.date === d);
-  return { d, tdee, food, ex, adj, adjK, intake, burn, base, budget, saved, net, waterList, water: sum(waterList, "ml"), p: sum(food, "p"), f: sum(food, "f"), c: sum(food, "c") };
+  return { d, skip, tdee, food, ex, adj, adjK, intake, burn, base, budget, saved, net, waterList, water: sum(waterList, "ml"), p: sum(food, "p"), f: sum(food, "f"), c: sum(food, "c") };
 }
 function targets(i) {
   const P = DATA.profile;
@@ -113,7 +118,7 @@ function dayXp(x) {
   return { parts, xp: sum(parts.map(([, v]) => ({ v })), "v"), noOver };
 }
 function closedDays() {
-  const dates = [...new Set(DATA.food.map((x) => x.date))].filter((d) => d < TODAY).sort();
+  const dates = [...new Set(DATA.food.map((x) => x.date))].filter((d) => d < TODAY && !isSkip(d)).sort();
   return dates.map(dayInfo).filter((x) => x.saved != null);
 }
 function progress() {
@@ -175,8 +180,9 @@ function renderLevel(i, isToday) {
     <ul class="quests reqs">${tierReqs(g.nextTier, g.lv, g.xp).map(([n, now, ok]) => `<li class="${ok ? "ok" : ""}"><i aria-hidden="true">${ok ? "✓" : ""}</i><span>${n}<small>${now}</small></span><b></b></li>`).join("")}</ul>
     <p class="fine">身體條件看最新一次 OMRON 量測。${g.nextTier !== TIERS[TIERS.length - 1] ? "黑卡要體脂 ≤ 15%、內臟脂肪 ≤ 7，而且骨骼肌不能掉。" : ""}</p>` : `<p class="fine">已是最高卡別。</p>`}
     <h3 class="sub">${isToday ? "今日任務" : `${md(i.d)} 任務`}</h3>
-    <ul class="quests">${quests.map(([n, ok, xp, note]) => `<li class="${ok === "hold" ? "hold" : ok ? "ok" : ""}"><i aria-hidden="true">${ok === true ? "✓" : ""}</i><span>${n}<small>${ok === "hold" ? "守住中 · " : ""}${note}</small></span><b>+${xp}</b></li>`).join("")}</ul>
-    <p class="fine">${isToday ? "午夜結算後入帳；存款每 10 kcal 得 1 經驗值，單日最多算 800 kcal。" : `這天共得 ${fmt(t.xp)} 經驗值。`}</p>
+    ${i.skip ? `<p class="fine">蓋牌日沒有任務，連續紀錄不會中斷。</p>` : ""}
+    <ul class="quests">${(i.skip ? [] : quests).map(([n, ok, xp, note]) => `<li class="${ok === "hold" ? "hold" : ok ? "ok" : ""}"><i aria-hidden="true">${ok === true ? "✓" : ""}</i><span>${n}<small>${ok === "hold" ? "守住中 · " : ""}${note}</small></span><b>+${xp}</b></li>`).join("")}</ul>
+    <p class="fine">${i.skip ? "" : isToday ? "午夜結算後入帳；存款每 10 kcal 得 1 經驗值，單日最多算 800 kcal。" : `這天共得 ${fmt(t.xp)} 經驗值。`}</p>
     <h3 class="sub">成就 <small>${done} / ${g.ach.length}</small></h3>
     <div class="ach">${g.ach.map(([n, d, c, goal]) => { const ok = c >= goal; return `<div class="${ok ? "ok" : ""}" title="${esc(d)}"><b>${ok ? "★ " : ""}${n}</b><small>${esc(d)}</small><div class="wtrack"><span style="width:${Math.min(c / goal, 1) * 100}%"></span></div><em>${ok ? "已達成" : `${fmt(c)} / ${fmt(goal)}`}</em></div>`; }).join("")}</div>`;
   return g;
@@ -198,7 +204,7 @@ function render() {
     const d = addDays(end, k - 6), di = dayInfo(d);
     const r = Math.min(di.intake / (di.budget || 2000), 1), over = di.budget && di.intake > di.budget;
     return `<button type="button" class="day" data-d="${d}" ${d === cur ? 'aria-current="date"' : ""}>
-      <b>${md(d)}</b><small>${d === TODAY ? "今天" : "週" + WK[dow(d)]}</small><span class="kc">${di.intake ? fmt(di.intake) : "—"}</span>
+      <b>${md(d)}</b><small>${d === TODAY ? "今天" : "週" + WK[dow(d)]}</small><span class="kc">${di.skip ? "蓋牌" : di.intake ? fmt(di.intake) : "—"}</span>
       <span class="mini"><span class="${over ? "over" : ""}" style="width:${r * 100}%"></span></span></button>`;
   }).join("");
 
@@ -211,12 +217,12 @@ function render() {
     <span class="glare" aria-hidden="true"></span>
     <div class="bc-top"><span>KCAL BANK</span><span class="bc-tier">${G.tier[1]} · Lv ${G.lv}</span></div>
     <span class="chip" aria-hidden="true"></span>
-    <p class="bc-lbl">${left == null ? "今日已消費" : overdrawn ? "已透支" : isToday ? "今日可用餘額" : "當日結餘"}</p>
-    <p class="bc-num">${fmt(left == null ? i.intake : Math.abs(left))}<small> kcal</small></p>
-    <div class="bc-bot"><div>戶名<b>JAY</b></div><div>每日額度<b>${i.budget ? fmt(i.budget) : "未設定"}</b></div><div>帳務日<b>${md(cur)}</b></div></div>`;
+    <p class="bc-lbl">${i.skip ? "蓋牌日 · 不列入計算" : left == null ? "今日已消費" : overdrawn ? "已透支" : isToday ? "今日可用餘額" : "當日結餘"}</p>
+    <p class="bc-num">${i.skip ? "—" : fmt(left == null ? i.intake : Math.abs(left))}<small>${i.skip ? "" : " kcal"}</small></p>
+    <div class="bc-bot"><div>戶名<b>JAY</b></div><div>每日額度<b>${i.skip ? "—" : i.budget ? fmt(i.budget) : "未設定"}</b></div><div>帳務日<b>${md(cur)}</b></div></div>`;
 
   // 今日收支
-  $("acctNote").textContent = i.tdee ? `額度 = 總消耗 ${fmt(i.tdee)} − 目標存款 ${fmt(P.target_deficit)}${i.adjK ? ` − 積欠 ${fmt(i.adjK)}` : ""}${i.burn ? ` ＋ 運動 ${fmt(i.burn)}` : ""}` : "";
+  $("acctNote").textContent = i.skip ? "蓋牌日：這天不記帳，當作不存在。積欠和連續紀錄都直接接到下一個記帳日。" : i.tdee ? `額度 = 總消耗 ${fmt(i.tdee)} − 目標存款 ${fmt(P.target_deficit)}${i.adjK ? ` − 積欠 ${fmt(i.adjK)}` : ""}${i.burn ? ` ＋ 運動 ${fmt(i.burn)}` : ""}` : "";
   const nextOwe = i.budget != null && i.food.length ? Math.max(0, Math.round(i.intake - i.budget)) : 0;
   const rows = [
     ["", "已消費", fmt(i.intake), `${i.food.length} 筆`],
@@ -226,8 +232,8 @@ function render() {
     [i.net != null && i.net < (P.target_deficit || 0) ? "bad" : "in", "含積欠的赤字", i.net == null ? "—" : signed(i.net), i.net == null ? "" : i.adjK ? `當日 ${signed(i.saved)} − 積欠 ${fmt(i.adjK)}` : "沒有積欠"],
     [nextOwe ? "bad" : "in", isToday ? "明天要還" : "轉入隔天", i.budget == null ? "—" : fmt(nextOwe), nextOwe ? "超過額度的部分，從隔天額度扣" : "沒有透支"],
   ];
-  $("acctRows").innerHTML = rows.map(([c, k, v, s]) => `<div class="${c}"><dt>${k}</dt><dd>${v}<small>${s}</small></dd></div>`).join("");
-  $("tdeeHint").hidden = !!i.tdee;
+  $("acctRows").innerHTML = (i.skip ? [["", "蓋牌日", "—", "不列入計算"]] : rows).map(([c, k, v, s]) => `<div class="${c}"><dt>${k}</dt><dd>${v}<small>${s}</small></dd></div>`).join("");
+  $("tdeeHint").hidden = !!i.tdee || i.skip;
 
   const maintain = i.tdee ? i.tdee + i.burn : null;
   const scale = Math.max(i.intake, maintain || 0, 2000) * 1.04;
@@ -236,6 +242,7 @@ function render() {
   if (otherK) meals.push(["其他", otherK]);
   const mark = (v, label, cls) => (v ? `<div class="mark ${cls}" style="left:${(v / scale) * 100}%"><span>${label} ${fmt(v)}</span></div>` : "");
   $("budgetBar").className = "budget" + (overdrawn ? " over" : "");
+  $("budgetBar").hidden = i.skip;
   $("budgetBar").innerHTML = `<div class="rail">${meals.map(([m, k]) => `<div class="seg" style="width:calc(${(k / scale) * 100}% - 2px)" title="${esc(m)} ${fmt(k)} kcal">${k / scale > 0.1 ? `${esc(m)} ${fmt(k)}` : ""}</div>`).join("")}</div>
     ${mark(i.budget, "額度", "")}${mark(maintain, "收支平衡", "tdee" + (maintain / scale > 0.88 ? " end" : ""))}<div class="scale"></div>`;
 
@@ -270,13 +277,14 @@ function renderLedger(i) {
   $("ledgerSum").textContent = `消費 ${i.food.length} 筆 · 入帳 ${i.ex.length + (i.base != null ? 1 : 0)} 筆`;
   $("ledgerBody").innerHTML = html
     ? `<table class="ledger"><thead><tr><th>類別</th><th>摘要</th><th class="r">金額 kcal</th><th class="r">餘額</th></tr></thead><tbody>${html}</tbody></table>`
-    : `<p class="empty">這天沒有交易紀錄。</p>`;
+    : `<p class="empty">${i.skip ? "蓋牌日，不列入計算。" : "這天沒有交易紀錄。"}</p>`;
 }
 
 function renderAdvice(i, T, isToday, left) {
   const out = [];
   const pLeft = Math.round(T.protein - i.p);
-  if (!i.food.length) out.push(["note", isToday ? "今天還沒有消費紀錄。第一餐先顧蛋白質（蛋、豆漿、雞胸、優格），比較不容易餓。" : "這天沒有飲食紀錄。"]);
+  if (i.skip) out.push(["note", "蓋牌日：這天不記帳、不算赤字也不算透支。你說有自己調整飲食，我相信你，明天回來繼續存。"]);
+  else if (!i.food.length) out.push(["note", isToday ? "今天還沒有消費紀錄。第一餐先顧蛋白質（蛋、豆漿、雞胸、優格），比較不容易餓。" : "這天沒有飲食紀錄。"]);
   else {
     if (left != null) {
       if (left < 0) out.push(["warn", `已透支 ${fmt(-left)} kcal。${isToday ? "接下來以蔬菜、清湯和無糖飲料為主；明天回到額度內就好，不需要靠少吃來補償。" : "偶爾一天沒關係，看的是整週平均。"}`]);
@@ -312,7 +320,7 @@ function renderMacro(i, T) {
 }
 
 function renderSavings(i, isToday) {
-  const dates = [...new Set([...DATA.food, ...DATA.exercise].map((x) => x.date))].filter((d) => d <= cur && d < TODAY).sort();
+  const dates = [...new Set([...DATA.food, ...DATA.exercise].map((x) => x.date))].filter((d) => d <= cur && d < TODAY && !isSkip(d)).sort();
   const closed = dates.map(dayInfo).filter((x) => x.saved != null);
   const total = sum(closed, "saved");
   const hits = closed.filter(met).length;
