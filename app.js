@@ -29,10 +29,11 @@ function latestBody(upTo) {
   return [...DATA.body].filter((b) => b.date <= upTo && b.kg != null).sort((a, b) => (a.date < b.date ? 1 : -1))[0] || null;
 }
 // 每日總消耗跟著量測滾動：用「前一天以前」最新一筆有基礎代謝的量測 × 活動係數，
-// 所以新的量測從隔天開始生效；沒有量測時用 profile.tdee。rm_est 是還沒拿到實測值時的估計。
+// 所以新的量測從隔天開始生效；沒有量測時用 profile.tdee。
+// 早上進食前量的可以在該筆加 effective（日期），從當天就生效。rm_est 是還沒拿到實測值時的估計。
 function tdeeFor(d) {
   const P = DATA.profile;
-  const b = [...DATA.body].filter((x) => x.date < d && (x.rm ?? x.rm_est) != null).sort((a, c) => (a.date + (a.time || "") < c.date + (c.time || "") ? 1 : -1))[0];
+  const b = [...DATA.body].filter((x) => (x.effective || addDays(x.date, 1)) <= d && (x.rm ?? x.rm_est) != null).sort((a, c) => (a.date + (a.time || "") < c.date + (c.time || "") ? 1 : -1))[0];
   return b ? Math.round((b.rm ?? b.rm_est) * (P.activity_factor || 1.2)) : P.tdee || null;
 }
 // 蓋牌日（data.json 的 skip 陣列）：這天當作不存在，不算赤字、不產生透支、不計入存摺與等級，
